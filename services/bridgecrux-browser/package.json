@@ -1,0 +1,16 @@
+{
+  "name": "@bridgecrux/service-browser",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "BridgeCrux browser capability service.",
+  "dependencies": {
+    "@bridgecrux/contracts": "0.1.0",
+    "playwright": "1.56.1"
+  },
+  "scripts": {
+    "build": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json",
+    "test": "node --test dist/index.test.js",
+    "dev": "node --watch --experimental-strip-types src/index.ts",
+    "start": "node dist/index.js"
+  }
+}

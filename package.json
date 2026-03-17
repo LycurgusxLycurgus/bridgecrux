@@ -1,0 +1,27 @@
+{
+  "name": "bridgecrux",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Capability-first infrastructure monorepo for BridgeCrux web and browser services.",
+  "engines": {
+    "node": ">=22.11.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "services/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace @bridgecrux/contracts && npm run build --workspace @bridgecrux/remote-client && npm run build --workspace @bridgecrux/service-web && npm run build --workspace @bridgecrux/service-browser",
+    "test": "npm run build && npm run test --workspace @bridgecrux/contracts && npm run test --workspace @bridgecrux/remote-client && npm run test --workspace @bridgecrux/service-web && npm run test --workspace @bridgecrux/service-browser",
+    "install:browser-runtime": "node node_modules/playwright/cli.js install chromium",
+    "dev:web": "npm run dev --workspace @bridgecrux/service-web",
+    "dev:browser": "npm run dev --workspace @bridgecrux/service-browser",
+    "start:web": "npm run start --workspace @bridgecrux/service-web",
+    "start:browser": "npm run start --workspace @bridgecrux/service-browser"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.15",
+    "typescript": "5.9.3"
+  }
+}

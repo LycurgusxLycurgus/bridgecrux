@@ -1,0 +1,174 @@
+NOTE: For bridgecrux-web a deterministic adapter makes really no sense, it would only make sense in a bridgecrux specific bot that only needs to call a specific API and not any other web-services. 
+
+Yes — I think your instinct is correct. I would **not** make BridgeCrux depend on deterministic fetch-only. I would keep deterministic adapters as **fast lanes**, but add a **universal web capability layer** that any BridgeCrux bot can call. That gives you OpenClaw-like flexibility without turning each bot repo into a browser/search/scraping monster. In this repo specifically, that separation makes even more sense because `claw-gog` is still a slim Convex + Telegram + Google Calendar app, with only a static Render UI, tiny dependencies, and scheduled digest/heartbeat jobs already living in Convex. ([GitHub][1])
+
+My recommendation is:
+
+**Create one logical product called `bridgecrux-web`, but run it as two services behind one shared client/interface.**
+
+The split should be:
+
+**1. `bridgecrux-web-core`**
+This is the boring, reusable, stateless layer:
+
+* search
+* fetch
+* extract
+* map/crawl
+* caching
+* normalization
+* provenance/citations
+* optional ranking/summarization prep
+
+This service should use:
+
+* direct HTTP fetch + readability extraction for cheap/simple pages
+* Tavily for `search`, `extract`, `map`, and `crawl`
+
+That matches the shape of the modern web much better than “fetch this exact page only,” because Tavily gives you both discovery and extraction primitives instead of forcing every bot to know URLs in advance. Tavily’s API exposes `/search`, `/extract`, `/crawl`, and `/map`, which is exactly the right primitive set for a reusable BridgeCrux web layer. ([docs.tavily.com][2])
+
+**2. `bridgecrux-browser-worker`**
+This is the heavy lane:
+
+* JS-heavy sites
+* logged-in flows
+* clicks/types/selects
+* screenshots/PDF snapshots
+* “go inspect this page like a user”
+
+I would keep this separate because OpenClaw itself conceptually separates lightweight web tools from browser automation: `web_search` and `web_fetch` are one thing, and the Browser tool is a different, isolated control surface. OpenClaw’s docs are very explicit that `web_fetch` is just HTTP + readable extraction and does **not** execute JavaScript, while Browser is a dedicated controlled browser profile for tabs, clicks, typing, screenshots, PDFs, and verification. ([OpenClaw][3])
+
+So the right BridgeCrux distillation is **not**:
+
+* deterministic adapters only, or
+* one giant “web service” with everything tangled together.
+
+The right distillation is:
+
+* **one capability family**
+* **two runtimes**
+* **one shared contract**
+
+That keeps the UX universal while preserving LLM-friendly locality.
+
+The most important design point is this:
+
+**Do not replace deterministic adapters. Demote them from “the only way” to “the best first option when available.”**
+
+For example:
+
+* GitHub repo freshness should still prefer GitHub’s API.
+* Google Calendar should still prefer Google’s API.
+* Telegram should still use Telegram’s API/webhook.
+* Arbitrary docs, changelogs, product pages, release notes, blogs, or unknown sites should go through `bridgecrux-web`.
+
+That gives you a clean execution ladder:
+
+1. **deterministic adapter** if the source has a stable API
+2. **search/extract/fetch** if the task is broad or URL discovery is needed
+3. **crawl/map** if the bot needs to explore a site
+4. **browser worker** only when JS/login/interaction is required
+
+That ladder is much better than both extremes:
+
+* better than strict deterministic-only, because it can explore the open web
+* better than browser-everything, because it is cheaper, faster, safer, and more stable
+
+This is also the best fit for BridgeCode/BridgeCrux style architecture because it preserves **boring typed slices** while allowing a general capability layer underneath.
+
+On platform: **I would deploy `bridgecrux-web-core` on Cloud Run.**
+Why:
+
+* it is a clean fit for stateless HTTP services
+* Google documents Cloud Run as a good fit for apps that serve HTTP or execute to completion and do not require a local persistent filesystem
+* Cloud Run has an always-free tier for services and jobs
+* Google now explicitly documents browser and OS automation on Cloud Run, including headless browsers and even full streamed desktop/browser automation for agent workloads ([Google Cloud Documentation][4])
+
+For the browser worker, I’d do this:
+
+* **v1:** also run it on Cloud Run, but make it **ephemeral-session only**
+* **v2, only if you truly need persistent signed-in profiles:** move that worker to a persistent container/VM
+
+Why I would not start with Render for the browser worker:
+
+* Render free web services are fine for hobby testing, but they have important limitations
+* Render services have an ephemeral filesystem by default
+* persistent disks are only available on **paid** Render services/background workers ([Render][5])
+
+So if your browser worker eventually needs “OpenClaw-like persistent agent browser profiles,” Render free is the wrong long-term place for that. Cloud Run is better for ephemeral browser jobs; a paid persistent service is better for stateful browser profiles.
+
+So my actual platform recommendation is:
+
+* keep your current static UI on Render
+* keep your bot logic and schedules in Convex
+* add **Cloud Run** for `bridgecrux-web-core`
+* optionally add a second **Cloud Run** browser worker for ephemeral Playwright/Chromium tasks
+* only later, if persistent logged-in browser state becomes central, move the browser worker to a paid persistent runtime
+
+That keeps the current repo clean. Right now this repo already has Convex HTTP routes, OAuth flow, Telegram webhook ingress, and Convex cron jobs for daily digest and heartbeat. That means `claw-gog` should become a **consumer** of `bridgecrux-web`, not the place where you embed search/crawl/browser infrastructure. ([GitHub][6])
+
+What I would build as the API surface:
+
+`bridgecrux-web-core`
+
+* `POST /v1/search`
+* `POST /v1/fetch`
+* `POST /v1/extract`
+* `POST /v1/map`
+* `POST /v1/crawl`
+* `GET /health`
+
+`bridgecrux-browser-worker`
+
+* `POST /v1/browser/snapshot-url`
+* `POST /v1/browser/run`
+* `POST /v1/browser/screenshot`
+* maybe later session endpoints, but only after you need them
+
+And every response should return:
+
+* normalized content
+* source URLs
+* titles/snippets
+* extraction mode used
+* cache metadata
+* trace id
+* citations/provenance block
+
+That provenance piece matters a lot because OpenClaw’s security docs repeatedly warn that web/search/browser content is an injection surface, so BridgeCrux-Web should be built assuming external content is hostile. Least privilege, signed bot-to-service auth, audit logs, domain allowlists for sensitive browser tasks, and “browser only when necessary” are the correct defaults. ([OpenClaw][7])
+
+So my bottom-line recommendation is:
+
+**Yes, build `bridgecrux-web`.**
+But make it:
+
+* **universal**
+* **provider-backed**
+* **hybrid**
+* **split into core + browser worker**
+* **called from bots, not embedded into each bot**
+
+And for this repo specifically:
+
+* keep `claw-gog` focused on calendar, Telegram, scheduling, memory, and pending actions
+* add a small `bridgecruxWebClient` in Convex actions
+* let future `watchJobs` use either:
+
+  * `sourceType: "github_api"` / `"calendar_api"` / etc.
+  * or `sourceType: "web_query"` / `"web_page"` / `"web_crawl"`
+
+That gives you a proper BridgeCrux universal web substrate without collapsing into a messy monolith.
+
+The one sentence version of my answer is:
+
+**Use deterministic adapters as preferred fast lanes, but build a reusable `bridgecrux-web` capability layer for open-web discovery and extraction, with browser automation kept as a separate worker because it is operationally and security-wise a different class of tool.**
+
+I can turn this into a concrete BridgeCode-style design doc next: `bridgecrux-web-core`, `bridgecrux-browser-worker`, shared types, endpoint contracts, deployment plan, and how `claw-gog` should call it.
+
+[1]: https://github.com/LycurgusxLycurgus/claw-gog "GitHub - LycurgusxLycurgus/claw-gog · GitHub"
+[2]: https://docs.tavily.com/documentation/api-reference/introduction "Introduction - Tavily Docs"
+[3]: https://docs.openclaw.ai/tools/web "Web Tools - OpenClaw"
+[4]: https://docs.cloud.google.com/run/docs/fit-for-run "Is my app a good fit for a Cloud Run service?  |  Google Cloud Documentation"
+[5]: https://render.com/docs/free "Deploy for Free – Render Docs"
+[6]: https://raw.githubusercontent.com/LycurgusxLycurgus/claw-gog/main/convex/http.ts "raw.githubusercontent.com"
+[7]: https://docs.openclaw.ai/gateway/security "Security - OpenClaw"

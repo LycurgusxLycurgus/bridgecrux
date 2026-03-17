@@ -1,0 +1,227 @@
+# BridgeCrux Repository Bootstrap Spec
+
+Status: Proposed for implementation  
+Audience: Codex app / implementation agent  
+Date: 2026-03-17  
+Owner: Lycurgus
+
+---
+
+## 1. Executive decision
+
+BridgeCrux will **not** host end-user apps/assistants inside its repository.
+
+BridgeCrux will be a **shared infrastructure repository** containing:
+
+1. **Shared remote services** that future assistants can call.
+2. **Placeholder package workspaces** and docs for future general-purpose BridgeCrux libraries.
+3. **Common types/contracts/docs** for service consumers.
+4. **No app-specific assistant implementation** beyond examples, fixtures, or tiny smoke clients.
+
+The immediate goal is **not** to prematurely extract framework packages from `claw-gog`.
+The immediate goal is to create the BridgeCrux repo so that:
+
+- `claw-gog` can call `bridgecrux-web` for web capabilities.
+- `claw-gog` can also call `bridgecrux-browser` when needed.
+- the proof of concept can be completed first.
+- only **after** `claw-gog` reaches OpenClaw-equivalent behavior do we distill generalized packages.
+
+This means the correct sequencing is:
+
+1. Create BridgeCrux repo.
+2. Implement `bridgecrux-web` first.
+3. Implement a real minimal `bridgecrux-browser` that is consumable from `claw-gog`.
+4. Integrate those services into `claw-gog`.
+5. Finish `claw-gog` proof of concept.
+6. Then extract reusable packages from proven seams.
+
+---
+
+## 2. Product framing
+
+### 2.1 What BridgeCrux is in phase 1
+
+BridgeCrux is a **service-first infrastructure repo** for assistant capabilities that are expensive, stateful, or broadly reusable across many external assistants.
+
+Phase 1 BridgeCrux is **not** a full assistant framework.
+It is the home for:
+
+- generic web search/fetch/extract/crawl service
+- generic browser automation service
+- common shared contracts
+- future package placeholders and architectural docs
+
+### 2.2 What BridgeCrux is not in phase 1
+
+BridgeCrux is not yet:
+
+- a complete orchestration framework
+- a complete session/memory/channel package ecosystem
+- the place where assistants live
+- the source of truth for business/domain logic of each assistant
+- a giant all-in-one library
+
+---
+
+## 3. Why this is the right sequencing
+
+The current `claw-gog` repository is a single-tenant, Telegram-first Convex app with Google Calendar and Gemini integrations, plus a minimal static UI. Its README explicitly describes it that way, and the repo already contains Convex schema/HTTP entrypoints, Telegram webhook normalization, Google Calendar and Gemini adapters, digest formatting, and a Render-hosted shell. The README also says the remaining work is around live mutations/actions, persistence wiring, OAuth callback persistence, and full pending-action lifecycle. That means `claw-gog` is a proof of concept app, not yet the right source for final abstractions.
+
+The current schema is broader than a simple calendar app: it already includes assistant-like entities such as conversations, daily digests, run logs, and capability inventory, which shows there are promising future framework seams. But those seams are not yet stable enough to freeze into packages.
+
+OpenClaw’s docs reinforce the same capability split: lightweight web tools (`web_search`, `web_fetch`) are distinct from browser automation, and browser control is treated as a dedicated managed browser lane. Its scheduler is also a distinct capability. This supports a service-first approach for web/browser first, before extracting a general local package framework.
+
+---
+
+## 4. Core decision
+
+### 4.1 Final decision
+
+Create a **single BridgeCrux monorepo** that contains:
+
+- `bridgecrux-web` service
+- `bridgecrux-browser` service
+- shared contracts/types/docs
+- package placeholders for future library extraction
+
+Do **not** place assistants/apps inside this repo.
+All assistants remain external repositories that consume BridgeCrux services and later BridgeCrux packages.
+
+### 4.2 Architectural principle
+
+Use this rule:
+
+- **External assistants own product logic, storage, workflows, and identity.**
+- **BridgeCrux owns reusable capability infrastructure.**
+
+### 4.3 Phase boundary
+
+Until `claw-gog` fully proves the OpenClaw-like assistant flow, BridgeCrux packages are mostly placeholders and contracts.
+
+Only after that proof exists should we extract:
+
+- core orchestration package
+- prompt composition helpers
+- policy/approval abstractions
+- session/memory interfaces
+- channel contracts
+- automation abstractions
+- provider adapters
+
+---
+
+## 5. Goals and non-goals
+
+### 5.1 Goals
+
+1. Create a clean BridgeCrux repository that can live for years.
+2. Make `bridgecrux-web` production-usable first.
+3. Make `bridgecrux-browser` consumable from `claw-gog` from day one, even if its first feature set is smaller.
+4. Make `claw-gog` able to consume those services quickly.
+5. Avoid prematurely over-generalizing current app internals.
+6. Prepare documentation and placeholders for future package extraction.
+7. Keep the future multi-app ecosystem simple: external assistants call shared services and later shared packages.
+
+### 5.2 Non-goals
+
+1. Do not build all final BridgeCrux packages now.
+2. Do not migrate all `claw-gog` logic now.
+3. Do not create multi-tenant public SaaS assumptions.
+4. Do not centralize assistant memory/session/business data in BridgeCrux.
+5. Do not let browser complexity block the first web-service rollout.
+6. Do not create dozens of microservices.
+
+---
+
+## 6. Repository shape
+
+### 6.1 Top-level structure
+
+```text
+bridgecrux/
+  README.md
+  package.json
+  pnpm-workspace.yaml
+  tsconfig.base.json
+  .gitignore
+  .editorconfig
+  .env.example
+
+  docs/
+    overview.md
+    roadmap.md
+    architecture/
+      principles.md
+      service-boundaries.md
+      trust-model.md
+      package-extraction-strategy.md
+    adr/
+      0001-apps-live-outside-repo.md
+      0002-service-first-phase.md
+      0003-browser-is-separate-from-web.md
+
+  contracts/
+    openapi/
+      bridgecrux-web.openapi.yaml
+      bridgecrux-browser.openapi.yaml
+    json-schema/
+      common/
+      web/
+      browser/
+
+  services/
+    bridgecrux-web/
+      src/
+      test/
+      package.json
+      README.md
+      Dockerfile
+
+    bridgecrux-browser/
+      src/
+      test/
+      package.json
+      README.md
+      Dockerfile
+
+  packages/
+    types/
+      src/
+      package.json
+      README.md
+
+    remote-client/
+      src/
+      package.json
+      README.md
+
+    core/
+      README.md
+
+    channels/
+      README.md
+
+    memory/
+      README.md
+
+    automation/
+      README.md
+
+    integrations/
+      README.md
+
+  examples/
+    claw-gog-client-snippets/
+      README.md
+      web-search-example.ts
+      web-fetch-example.ts
+      browser-snapshot-example.ts
+      browser-run-example.ts
+
+  scripts/
+    generate-openapi-types.ts
+    lint-openapi.ts
+
+  .github/
+    workflows/
+      ci.yml

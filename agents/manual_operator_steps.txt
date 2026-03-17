@@ -1,0 +1,190 @@
+BridgeCrux manual operator runbook and authoring rules
+
+Part A. How manual steps must be written in this repo
+
+Purpose:
+- Ensure every future manual-intervention guide is one-shot executable for a human operator on Windows PowerShell unless the repo explicitly targets another shell.
+
+Required output shape whenever the user must do anything manually:
+1. State what is already working and what exact blocker remains.
+2. List prerequisites explicitly.
+3. Separate manual UI actions from terminal commands.
+4. Provide exact copy-pasteable commands in the correct shell.
+5. Mark every placeholder value and explain where it comes from.
+6. Include verification commands immediately after each critical step.
+7. Include the exact expected success signal.
+8. If PowerShell is the shell, do not use Unix curl syntax; use `Invoke-RestMethod` or `Invoke-WebRequest` with hashtable headers.
+9. If a command depends on a secret, show how to place it into a PowerShell variable first.
+10. If deployment uses env vars, say clearly that local `.env` files do not automatically populate hosted services.
+
+Mandatory placeholder rules:
+- Never write `YOUR_X` without also stating how the operator obtains or creates `YOUR_X`.
+- If the value is user-chosen, provide the exact command to generate it.
+- If the value comes from a dashboard, name the dashboard and the page.
+- If the value comes from a prior command, reference that exact command.
+
+Mandatory Windows PowerShell rules:
+- Quote paths containing `&`.
+- Prefer backtick line continuations or one-line commands.
+- Do not assume `curl` means Unix curl.
+- When using headers, use a hashtable:
+  `$headers = @{ "content-type" = "application/json" }`
+
+Mandatory deployment rules:
+- Say which commands are local.
+- Say which commands modify the remote deployment.
+- Say which commands are safe read-only verification.
+- After any config change, include the exact redeploy or update command.
+
+Bridgecode/AGENTS change recommendation:
+- In `AGENTS.md`, add a repo rule that any manual operator step list must be shell-correct, placeholder-complete, and include verification after each critical action.
+- In `bridgecode/EYE.md` and `bridgecode/plan-code-debug.md`, add a line under execution/reporting that when human intervention is required, the output must include a concise, shell-specific step-by-step operator runbook with exact commands, placeholder provenance, verification commands, and expected success signals.
+
+Part B. Full Windows PowerShell deployment and smoke-test runbook
+
+Context:
+- Current Google Cloud project id: `brudgecruxtest`
+- Current web service name: `bridgecrux-web`
+- Current browser service name: `bridgecrux-browser`
+- Current deployed web URL: `https://bridgecrux-web-qsyr7qt6bq-uc.a.run.app`
+- Current deployed browser URL: `https://bridgecrux-browser-qsyr7qt6bq-uc.a.run.app`
+- Search and browser snapshot already work in Cloud Run.
+- If `POST /v1/fetch` fails while local tests succeed, assume the web service is running a stale image and rebuild plus redeploy it.
+
+Prerequisites:
+- Windows PowerShell 5.1 or newer
+- Node.js 22 installed
+- Google Cloud CLI installed
+- A Google Cloud project with billing enabled
+- A Tavily API key from the Tavily dashboard
+
+Manual UI actions:
+1. Install Google Cloud CLI if `gcloud --version` fails.
+   Source: Google Cloud SDK Windows installer page.
+2. In Google Cloud Console, enable billing for your project if it is not already enabled.
+3. In Tavily dashboard, create an API key and copy it.
+
+Local setup and verification:
+1. Open PowerShell and move to the repo:
+   `cd "C:\Users\Baham\Documents\pre-nexuz\memecorp&starfish\bridgeclaw-test\bridgecrux"`
+2. Verify Google Cloud CLI:
+   `gcloud --version`
+   Expected success signal:
+   - version information is printed
+3. Install repo dependencies and local browser runtime:
+   `npm install`
+   `npm run install:browser-runtime`
+4. Build and test locally:
+   `npm run build`
+   `npm test`
+   Expected success signal:
+   - all workspace builds succeed
+   - all tests pass
+
+Local secret variables for this PowerShell session:
+1. Create a shared API key that BridgeCrux will require on non-health routes:
+   `$BRIDGECRUX_SHARED_KEY = [guid]::NewGuid().ToString() + [guid]::NewGuid().ToString()`
+2. Put your Tavily key into a PowerShell variable:
+   `$TAVILY_API_KEY = "tvly-REPLACE-WITH-YOUR-REAL-KEY"`
+3. Verify both are populated:
+   `$BRIDGECRUX_SHARED_KEY`
+   `$TAVILY_API_KEY`
+   Expected success signal:
+   - the first command prints a long random string
+   - the second command prints your Tavily key
+
+Google Cloud project setup:
+1. Log in:
+   `gcloud auth login`
+2. Select the project:
+   `gcloud config set project brudgecruxtest`
+3. Verify the active project:
+   `gcloud config get-value project`
+   Expected success signal:
+   - `brudgecruxtest`
+4. Enable required APIs:
+   `gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com`
+5. Create the Artifact Registry repository if it does not already exist:
+   `gcloud artifacts repositories create bridgecrux --repository-format=docker --location=us-central1`
+   If it already exists, Google will report that; that is safe.
+
+Deploy web service from scratch:
+1. Build the web container image from the current local source:
+   `gcloud builds submit . --config cloudbuild.web.yaml --substitutions _IMAGE=us-central1-docker.pkg.dev/brudgecruxtest/bridgecrux/bridgecrux-web`
+2. Deploy the web service with the real runtime env vars:
+   `gcloud run deploy bridgecrux-web --image us-central1-docker.pkg.dev/brudgecruxtest/bridgecrux/bridgecrux-web --region us-central1 --platform managed --allow-unauthenticated --set-env-vars "BRIDGECRUX_API_KEYS=$BRIDGECRUX_SHARED_KEY,BRIDGECRUX_TAVILY_API_KEY=$TAVILY_API_KEY"`
+3. Verify the deployment:
+   `gcloud run services describe bridgecrux-web --region us-central1 --format="value(status.url)"`
+   Expected success signal:
+   - the URL is printed
+   - deploy output says the revision is serving traffic
+
+Deploy browser service from scratch:
+1. Build the browser container image:
+   `gcloud builds submit . --config cloudbuild.browser.yaml --substitutions _IMAGE=us-central1-docker.pkg.dev/brudgecruxtest/bridgecrux/bridgecrux-browser`
+2. Deploy the browser service:
+   `gcloud run deploy bridgecrux-browser --image us-central1-docker.pkg.dev/brudgecruxtest/bridgecrux/bridgecrux-browser --region us-central1 --platform managed --allow-unauthenticated --memory 2Gi --cpu 1 --timeout 300 --max-instances 1 --set-env-vars "BRIDGECRUX_API_KEYS=$BRIDGECRUX_SHARED_KEY,BRIDGECRUX_BROWSER_DRIVER=playwright,BRIDGECRUX_BROWSER_ALLOWED_HOSTS="`
+3. Verify the deployment:
+   `gcloud run services describe bridgecrux-browser --region us-central1 --format="value(status.url)"`
+   Expected success signal:
+   - the URL is printed
+   - deploy output says the revision is serving traffic
+
+Read-only verification of remote env vars:
+1. Inspect web service configuration:
+   `gcloud run services describe bridgecrux-web --region us-central1`
+   Expected success signal:
+   - env vars include `BRIDGECRUX_API_KEYS` and `BRIDGECRUX_TAVILY_API_KEY`
+2. Inspect browser service configuration:
+   `gcloud run services describe bridgecrux-browser --region us-central1`
+   Expected success signal:
+   - env vars include `BRIDGECRUX_API_KEYS` and `BRIDGECRUX_BROWSER_DRIVER=playwright`
+
+PowerShell smoke tests:
+1. Prepare headers once:
+   `$headers = @{ "content-type" = "application/json"; "x-bridgecrux-key" = $BRIDGECRUX_SHARED_KEY }`
+2. Check web health:
+   `Invoke-RestMethod -Uri "https://bridgecrux-web-qsyr7qt6bq-uc.a.run.app/health"`
+   Expected success signal:
+   - `ok = True`
+   - capabilities show `fetch = true`
+3. Check web search:
+   `$body = @{ query = "openai api docs"; limit = 3 } | ConvertTo-Json`
+   `Invoke-RestMethod -Method POST -Uri "https://bridgecrux-web-qsyr7qt6bq-uc.a.run.app/v1/search" -Headers $headers -Body $body`
+   Expected success signal:
+   - `ok = True`
+   - `data.provider = tavily`
+   - results are returned
+4. Check web fetch:
+   `$body = @{ url = "https://example.com"; format = "text" } | ConvertTo-Json`
+   `Invoke-RestMethod -Method POST -Uri "https://bridgecrux-web-qsyr7qt6bq-uc.a.run.app/v1/fetch" -Headers $headers -Body $body`
+   Expected success signal:
+   - `ok = True`
+   - `data.title = Example Domain`
+5. Check browser snapshot:
+   `$body = @{ url = "https://example.com"; includeHtml = $true } | ConvertTo-Json`
+   `Invoke-RestMethod -Method POST -Uri "https://bridgecrux-browser-qsyr7qt6bq-uc.a.run.app/v1/browser/snapshot-url" -Headers $headers -Body $body`
+   Expected success signal:
+   - `ok = True`
+   - `data.title = Example Domain`
+
+If web fetch fails but local `npm test` and local real fetch succeed:
+1. Rebuild the web image from current source:
+   `gcloud builds submit . --config cloudbuild.web.yaml --substitutions _IMAGE=us-central1-docker.pkg.dev/brudgecruxtest/bridgecrux/bridgecrux-web`
+2. Redeploy the web service:
+   `gcloud run deploy bridgecrux-web --image us-central1-docker.pkg.dev/brudgecruxtest/bridgecrux/bridgecrux-web --region us-central1 --platform managed --allow-unauthenticated --set-env-vars "BRIDGECRUX_API_KEYS=$BRIDGECRUX_SHARED_KEY,BRIDGECRUX_TAVILY_API_KEY=$TAVILY_API_KEY"`
+3. Verify the new revision:
+   `gcloud run services describe bridgecrux-web --region us-central1`
+4. Re-run the web fetch smoke test.
+
+If web fetch fails with `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`:
+1. Treat it as a web container TLS trust-store problem.
+2. Ensure [services/bridgecrux-web/Dockerfile](C:/Users/Baham/Documents/pre-nexuz/memecorp&starfish/bridgeclaw-test/bridgecrux/services/bridgecrux-web/Dockerfile) installs `ca-certificates` and sets `NODE_OPTIONS=--use-openssl-ca`.
+3. Rebuild the web image:
+   `gcloud builds submit . --config cloudbuild.web.yaml --substitutions _IMAGE=us-central1-docker.pkg.dev/brudgecruxtest/bridgecrux/bridgecrux-web`
+4. Redeploy the web service:
+   `gcloud run deploy bridgecrux-web --image us-central1-docker.pkg.dev/brudgecruxtest/bridgecrux/bridgecrux-web --region us-central1 --platform managed --allow-unauthenticated --set-env-vars "BRIDGECRUX_API_KEYS=$BRIDGECRUX_SHARED_KEY,BRIDGECRUX_TAVILY_API_KEY=$TAVILY_API_KEY"`
+5. Re-run the fetch smoke test and expect `data.title = Example Domain`.
+
+Important note:
+- `.env` in the repo is local documentation or local shell input only. It does not automatically populate Cloud Run. Cloud Run only sees the env vars you pass during `gcloud run deploy` or `gcloud run services update`.

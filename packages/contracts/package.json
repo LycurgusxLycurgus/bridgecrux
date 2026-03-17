@@ -1,0 +1,20 @@
+{
+  "name": "@bridgecrux/contracts",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Shared BridgeCrux request and response contracts.",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json",
+    "test": "node --test dist/index.test.js"
+  }
+}
